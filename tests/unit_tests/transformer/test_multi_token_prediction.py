@@ -46,7 +46,6 @@ from megatron.core.transformer.multi_token_prediction import (
     MTPLossAutoScaler,
     MTPLossLoggingHelper,
     MultiTokenPredictionBlock,
-    MultiTokenPredictionInputs,
     MultiTokenPredictionLayer,
     _initialize_hidden_state_mixing_rng_tracker,
     _mix_hidden_state_history,
@@ -4299,7 +4298,7 @@ class TestMultiTokenPredictionHybrid:
     @pytest.mark.parametrize("tp", [1, 2])
     @pytest.mark.parametrize("packed", [False, True])
     @pytest.mark.parametrize("with_mask", [False, True])
-    def test_prepare_cp_layout_converts_padding_mask(self, tp, packed, with_mask):
+    def test_prepare_inputs_converts_padding_mask(self, tp, packed, with_mask):
         """Real CP redistribution preserves masks, including newly inserted THD padding."""
         cp = 2
         if Utils.world_size < tp * cp:
@@ -4343,29 +4342,35 @@ class TestMultiTokenPredictionHybrid:
             tp_cp_group=tp_cp_group,
             sequence_parallel=tp > 1,
         )
-        prepared = MultiTokenPredictionBlock.prepare_cp_layout(
-            block,
-            input_ids=source["tokens"],
-            position_ids=source["position_ids"],
-            hidden_states=local_tokens.transpose(0, 1).unsqueeze(-1).float(),
-            decoder_input=None,
-            mhc_multistream=None,
-            labels=source["labels"],
-            loss_mask=source["loss_mask"],
-            mtp_input_mask=None,
-            packed_seq_params=cp_batch.get_packed_seq_params("contiguous"),
-            cp_batch=cp_batch,
-            padding_mask=padding_mask,
+        prepared_hidden_states, prepared_aux_inputs, _ = (
+            MultiTokenPredictionBlock.prepare_inputs(
+                block,
+                input_ids=source["tokens"],
+                position_ids=source["position_ids"],
+                hidden_states=local_tokens.transpose(0, 1).unsqueeze(-1).float(),
+                decoder_input=None,
+                mhc_multistream=None,
+                labels=source["labels"],
+                loss_mask=source["loss_mask"],
+                mtp_input_mask=None,
+                aux_inputs=AuxInputs(
+                    packed_seq_params=cp_batch.get_packed_seq_params("contiguous"),
+                    padding_mask=padding_mask,
+                ),
+                cp_batch=cp_batch,
+            )
         )
         target_tokens = cp_batch.get_batch("zigzag")["tokens"].chunk(tp, dim=1)[tp_group.rank()]
         torch.testing.assert_close(
-            prepared.hidden_states.squeeze(-1).transpose(0, 1), target_tokens.float()
+            prepared_hidden_states.squeeze(-1).transpose(0, 1), target_tokens.float()
         )
         if with_mask:
-            torch.testing.assert_close(prepared.padding_mask, target_tokens.remainder(3) == 0)
+            torch.testing.assert_close(
+                prepared_aux_inputs.padding_mask, target_tokens.remainder(3) == 0
+            )
             torch.testing.assert_close(padding_mask, original_mask)
         else:
-            assert prepared.padding_mask is None
+            assert prepared_aux_inputs.padding_mask is None
 
     def test_hybrid_mtp_delegates_full_recompute_to_nested_stack(self):
         """Hybrid MTP must not add an outer checkpoint around its HybridStack."""
@@ -4720,13 +4725,13 @@ class TestMultiTokenPredictionHybrid:
         }
         metric_avg_group = object()
 
-        def decoder(**kwargs):
-            decoder_hidden_states = kwargs["hidden_states"]
-            return (
+        def decoder_layer_interface(decoder_hidden_states, aux_inputs):
+            output = (
                 decoder_hidden_states.unwrap()
                 if hasattr(decoder_hidden_states, "unwrap")
                 else decoder_hidden_states
             )
+            return output, LayerAuxOutputs()
 
         def mtp(**kwargs):
             call_counts["mtp"] += 1
@@ -4736,22 +4741,18 @@ class TestMultiTokenPredictionHybrid:
             return torch.cat((decoder_hidden_states, decoder_hidden_states + 100.0), dim=0)
 
         class MTPStub:
+            layer_interface = MultiTokenPredictionBlock.layer_interface
+
             def __init__(self):
                 self.forward_impl = mtp
 
-            def prepare_cp_layout(self, **kwargs):
-                return MultiTokenPredictionInputs(
-                    input_ids=kwargs["input_ids"],
-                    position_ids=kwargs["position_ids"],
-                    hidden_states=kwargs["hidden_states"],
-                    decoder_input=kwargs["decoder_input"],
-                    mhc_multistream=kwargs["mhc_multistream"],
-                    labels=kwargs["labels"],
-                    loss_mask=kwargs["loss_mask"],
-                    padding_mask=kwargs["padding_mask"],
-                    mtp_input_mask=kwargs["mtp_input_mask"],
-                    packed_seq_params=kwargs["packed_seq_params"],
-                )
+            prepare_inputs = MultiTokenPredictionBlock.prepare_inputs
+            config = types.SimpleNamespace(
+                linear_cp_layout="contiguous", attention_cp_layout="zigzag"
+            )
+            cp_group = types.SimpleNamespace(size=lambda: 1)
+            tp_group = tp_cp_group = None
+            sequence_parallel = False
 
             def __call__(self, **kwargs):
                 return self.forward_impl(**kwargs)
@@ -4782,7 +4783,7 @@ class TestMultiTokenPredictionHybrid:
             hybrid_layer_config_list=None,
             _has_custom_layers=False,
             position_embedding_type='none',
-            decoder=decoder,
+            decoder=types.SimpleNamespace(layer_interface=decoder_layer_interface),
             share_embeddings_and_output_weights=False,
             mtp_process=True,
             embedding=None,
@@ -4898,9 +4899,6 @@ class TestMultiTokenPredictionHybrid:
         model.mtp.tp_group = tp_group
         model.mtp.tp_cp_group = tp_cp_group
         model.mtp.sequence_parallel = True
-        model.mtp.prepare_cp_layout = types.MethodType(
-            MultiTokenPredictionBlock.prepare_cp_layout, model.mtp
-        )
         # The batch fetch attaches the runtime TP x CP group to each layout's packed params.
         contiguous_packed_seq_params.tp_cp_group = runtime_tp_cp_group
         zigzag_packed_seq_params.tp_cp_group = runtime_tp_cp_group
@@ -4956,6 +4954,7 @@ class TestMultiTokenPredictionHybrid:
                 "labels": labels,
                 "loss_mask": loss_mask,
                 "mtp_input_mask": mtp_input_mask,
+                "padding_mask": padding_mask,
             },
             "zigzag": {
                 "tokens": zigzag_input_ids,
@@ -4963,6 +4962,7 @@ class TestMultiTokenPredictionHybrid:
                 "labels": zigzag_labels,
                 "loss_mask": zigzag_loss_mask,
                 "mtp_input_mask": zigzag_mtp_input_mask,
+                "padding_mask": zigzag_padding_mask,
             },
         }
         cp_batch = ContextParallelBatch(
@@ -5000,15 +5000,19 @@ class TestMultiTokenPredictionHybrid:
         assert captured["mtp"]["input_ids"] is zigzag_input_ids
         assert captured["mtp"]["position_ids"] is zigzag_position_ids
         assert captured["mtp"]["mtp_input_mask"] is zigzag_mtp_input_mask
-        assert captured["mtp"]["packed_seq_params"] is zigzag_packed_seq_params
+        layer_inputs = captured["mtp"]["aux_inputs"]
+        assert layer_inputs.mtp is None and layer_inputs.input_ids is None
+        assert layer_inputs.packed_seq_params is zigzag_packed_seq_params
         assert (
-            captured["mtp"]["packed_seq_params_by_layout"] is expected_packed_seq_params_by_layout
+            layer_inputs.cp_layout.packed_seq_params_by_layout
+            is expected_packed_seq_params_by_layout
         )
-        assert captured["mtp"]["cp_layout_plan"] is cp_layout_plan
+        assert layer_inputs.cp_layout.plan is cp_layout_plan
+        assert layer_inputs.cp_layout.padding_mask_by_layout is None
         if with_mask:
-            torch.testing.assert_close(captured["mtp"]["padding_mask"], zigzag_padding_mask)
+            torch.testing.assert_close(layer_inputs.padding_mask, zigzag_padding_mask)
         else:
-            assert captured["mtp"]["padding_mask"] is None
+            assert layer_inputs.padding_mask is None
         assert captured["mtp_loss"]["labels"] is zigzag_labels
         assert captured["mtp_loss"]["loss_mask"] is zigzag_loss_mask
         assert captured["mtp_loss"]["packed_seq_params"] is zigzag_packed_seq_params

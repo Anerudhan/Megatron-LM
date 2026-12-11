@@ -115,7 +115,7 @@ def test_shortcut_uses_moe_layout_mask_for_routed_and_shared_paths(with_layout):
         finalize_layer=lambda layer_idx, value: value,
     )
     hidden = torch.randn(2, 1, 2)
-    output = ShortcutMoEBlock.forward(
+    output, _ = ShortcutMoEBlock.forward(
         block,
         hidden_states=hidden,
         aux_inputs=AuxInputs(

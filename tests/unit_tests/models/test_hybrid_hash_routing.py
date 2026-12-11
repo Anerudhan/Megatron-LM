@@ -129,6 +129,8 @@ class RecordingNonTransformerLayer(torch.nn.Module):
 
 
 class RecordingDecoder:
+    layer_interface = HybridStack.layer_interface
+
     def __init__(self):
         self.kwargs = None
 

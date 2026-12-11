@@ -57,6 +57,19 @@ class RecomputeInputs:
 
 @experimental_api
 @dataclass(frozen=True, kw_only=True, eq=False)
+class MTPConditioning:
+    """Token or embedding inputs used to advance the MTP prediction depths."""
+
+    input_ids: Tensor | None
+    position_ids: Tensor | None
+    decoder_input: Tensor | None
+    mhc_multistream: Tensor | None
+    mtp_input_mask: Tensor | None
+    embedding: Callable[..., Tensor] | None
+
+
+@experimental_api
+@dataclass(frozen=True, kw_only=True, eq=False)
 class AuxInputs:
     """Invocation data shared between a model, its blocks and their compute layers."""
 
@@ -65,6 +78,7 @@ class AuxInputs:
     rotary: RotaryInputs = RotaryInputs()
     cp_layout: CPLayoutInputs = CPLayoutInputs()
     recompute: RecomputeInputs = RecomputeInputs()
+    mtp: MTPConditioning | None = None
     attention_bias: Tensor | None = None
     sequence_len_offset: Tensor | int | None = None
     context: Tensor | None = None
@@ -120,14 +134,16 @@ def pack_layer_kwargs(kwargs: dict, default: AuxInputs = AuxInputs()) -> dict:
 @experimental_api
 @dataclass(frozen=True)
 class LayerAuxOutputs:
-    """Bias left for the caller's residual update."""
+    """Deferred bias or the decoder residual streams used for multi-token prediction."""
 
     bias: Tensor | None = None
+    mhc_multistream: Tensor | None = None
 
 
 register_dataclass(RotaryInputs)
 register_dataclass(CPLayoutInputs)
 register_dataclass(RecomputeInputs)
+register_dataclass(MTPConditioning)
 register_dataclass(AuxInputs)
 register_dataclass(LayerAuxOutputs)
 

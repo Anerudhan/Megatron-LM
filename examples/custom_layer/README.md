@@ -40,6 +40,13 @@ Success: HybridModel ran forward/backward and updated the custom layer.
    `hidden_states`, rather than an output/context tuple. `GainLayer` operates on
    the last dimension and ignores the optional inputs. Token IDs can be `None`,
    including on downstream pipeline stages and in MTP stacks.
+
+   To give `forward` a narrower signature, define
+   `layer_interface(self, hidden_states, aux_inputs)` directly on the class
+   referenced by `layer_type`. Both eager execution and full recomputation
+   supply the same five optional inputs through `AuxInputs`, with the rotary
+   embedding in `aux_inputs.rotary.pos_emb`. Call `self(...)` with the inputs
+   your layer uses and return `(output, LayerAuxOutputs())` after applying any bias.
 3. **Bind the implementation through its config.** Extend `TransformerConfig`
    with a `layer_type` class variable referencing the actual layer class, plus
    any custom settings. `GainConfig` adds `gain_init`.

@@ -108,14 +108,10 @@ class HyperConnectionHybridLayer(
         if has_attention:
             output_with_bias, attn_norm_manager, residual = (
                 layer._forward_self_attention_output_with_bias(
-                    hidden_states,
+                    hidden_states=hidden_states,
                     attention_mask=aux_inputs.attention_mask,
-                    rotary_pos_emb=aux_inputs.rotary.pos_emb,
-                    rotary_pos_cos=aux_inputs.rotary.cos,
-                    rotary_pos_sin=aux_inputs.rotary.sin,
-                    rotary_pos_cos_sin=aux_inputs.rotary.cos_sin,
-                    attention_bias=aux_inputs.attention_bias,
                     inference_context=aux_inputs.inference_context,
+                    rotary_pos_emb=aux_inputs.rotary.pos_emb,
                     packed_seq_params=aux_inputs.packed_seq_params,
                     sequence_len_offset=aux_inputs.sequence_len_offset,
                     mhc_recompute_manager=mhc_recompute_manager,
@@ -180,10 +176,7 @@ class HyperConnectionHybridLayer(
                 aux_inputs = replace(
                     aux_inputs, recompute=replace(aux_inputs.recompute, mhc_manager=None)
                 )
-            layer_output, aux_outputs = layer_utils.call_hybrid_layer(
-                self.inner_layer, aggregated, aux_inputs
-            )
-            assert aux_outputs.bias is None, "mHC requires a complete residual layer"
+            layer_output = layer_utils.call_hybrid_layer(self.inner_layer, aggregated, aux_inputs)
             if self.config.fp32_residual_connection and aggregated.dtype != layer_output.dtype:
                 aggregated = aggregated.to(layer_output.dtype)
             layer_output_with_bias = (layer_output - aggregated, None)

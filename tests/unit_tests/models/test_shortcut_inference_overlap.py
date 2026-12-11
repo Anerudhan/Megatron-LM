@@ -196,8 +196,9 @@ def test_overlap_graph_replay_preserves_inputs_and_updates_live_cache_once(
         updates.zero_()
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph, stream=capture_stream):
-            captured = block(**kwargs)
+            captured, aux_outputs = block(**kwargs)
 
+        assert aux_outputs.bias is None
         for step, count in enumerate((3, 7, 2)):
             hidden.copy_(torch.arange(hidden.numel(), device="cuda").view_as(hidden) + step)
             padding.copy_((torch.arange(rows, device="cuda") >= count).view_as(padding))
@@ -206,7 +207,7 @@ def test_overlap_graph_replay_preserves_inputs_and_updates_live_cache_once(
             cache.zero_()
             updates.zero_()
             context.config.inference_shortcut_moe_overlap = False
-            serial = block(**kwargs)
+            serial, _ = block(**kwargs)
             serial_cache = cache.clone()
             torch.testing.assert_close(updates, live_rows)
             cache.zero_()

@@ -25,12 +25,13 @@ import torch
 from megatron.core.extensions.transformer_engine import TENorm
 from megatron.core.inference.utils import InferenceMode
 from megatron.core.models.hybrid.hybrid_layer_allocation import Symbols as LayerSymbols
+from megatron.core.models.hybrid.layers.utils import call_hybrid_layer
 from megatron.core.ssm.gdn_layer_config import GDNLayerConfig
 from megatron.core.ssm.mamba_layer import MambaLayer
 from megatron.core.ssm.mamba_layer_config import MambaLayerConfig
 from megatron.core.tensor_parallel.random import CheckpointWithoutOutput
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs
+from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs, LayerOutput
 from megatron.core.transformer.module import MegatronModule, TwoStageAttentionLayer
 from megatron.core.transformer.moe.experts import InferenceGroupedMLP
 from megatron.core.transformer.moe.moe_layer_config import MoELayerConfig
@@ -439,12 +440,6 @@ class ShortcutMoEBlock(MegatronModule):
         combined_output.record_stream(torch.cuda.current_stream())
         return combined_output
 
-    def _forward_compute_atomic(self, hidden_states, inputs: AuxInputs):
-        """Run the paired layer's full inference step, including its cache update."""
-        output, aux_outputs = self.compute_layer.layer_interface(hidden_states, inputs)
-        assert aux_outputs.bias is None, "Shortcut blocks require complete residual layers"
-        return output
-
     def _forward_inference_overlap(self, hidden_states, inputs: AuxInputs, quant_context_factory):
         """Run the routed experts on a side stream while the mixer runs on the main stream.
 
@@ -505,7 +500,7 @@ class ShortcutMoEBlock(MegatronModule):
                 )
 
         with quant_context_factory(self.compute_layer.config, self.attn_layer_idx):
-            compute_output = self._forward_compute_atomic(hidden_states, inputs)
+            compute_output = call_hybrid_layer(self.compute_layer, hidden_states, inputs)
 
         with quant_context_factory(self.moe_layer.config, self.moe_layer_idx):
             shared_expert_output, moe_unflatten_mbs, residual, mlp_state = self._moe_shared_experts(
@@ -528,7 +523,10 @@ class ShortcutMoEBlock(MegatronModule):
                 recompute_context=None,
             )
 
-    def forward(self, hidden_states: torch.Tensor, aux_inputs: AuxInputs) -> torch.Tensor:
+    # forward implements the layer interface. Use the module call to preserve forward hooks.
+    layer_interface = MegatronModule.__call__
+
+    def forward(self, hidden_states: torch.Tensor, aux_inputs: AuxInputs) -> LayerOutput:
         """Run the paired layers with the execution context supplied by HybridStack."""
         quant_context_factory = aux_inputs.quant_context_factory
         if quant_context_factory is None:
@@ -593,9 +591,10 @@ class ShortcutMoEBlock(MegatronModule):
                 raise RuntimeError(
                     "Shortcut MoE inference cannot use residual-stream recomputation"
                 )
-            return self._forward_inference_overlap(
+            output = self._forward_inference_overlap(
                 hidden_states, compute_inputs, quant_context_factory
             )
+            return output, LayerAuxOutputs()
         moe_hidden_states = hidden_states
         moe_packed_seq_params = compute_inputs.packed_seq_params
         moe_padding_mask = aux_inputs.padding_mask
@@ -627,7 +626,9 @@ class ShortcutMoEBlock(MegatronModule):
         paired_state = None  # initialize variable early to make pylint happy
         with quant_context_factory(attn_config, self.attn_layer_idx):
             if inference:
-                attn_layer_output = self._forward_compute_atomic(hidden_states, compute_inputs)
+                attn_layer_output = call_hybrid_layer(
+                    self.compute_layer, hidden_states, compute_inputs
+                )
             else:
                 paired_state = self.compute_layer.forward_pre_attn_and_core_attn_layer_interface(
                     hidden_states, compute_inputs
@@ -693,4 +694,4 @@ class ShortcutMoEBlock(MegatronModule):
         ):
             # Finalize both halves inside the block's FSDP backward boundary.
             moe_recompute_context.finalize(output)
-        return output
+        return output, LayerAuxOutputs()

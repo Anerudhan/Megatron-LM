@@ -608,8 +608,10 @@ class HybridStack(MegatronModule):
         """Finalize the current mHC recompute block when its last layer finishes."""
         finalize_recompute_block(manager, hidden_states, is_block_end)
 
-    def layer_interface(self, hidden_states: Tensor, aux_inputs: AuxInputs) -> LayerOutput:
-        """Run a nested stack as one residual layer of an MTP depth."""
+    def layer_interface(
+        self, hidden_states: Tensor | WrappedTensor | None, aux_inputs: AuxInputs
+    ) -> LayerOutput:
+        """Run the decoder or a nested MTP stack through its native forward."""
         output = self(
             hidden_states=hidden_states,
             attention_mask=aux_inputs.attention_mask,
@@ -619,8 +621,12 @@ class HybridStack(MegatronModule):
             padding_mask=aux_inputs.padding_mask,
             packed_seq_params_by_layout=aux_inputs.cp_layout.packed_seq_params_by_layout,
             cp_layout_plan=aux_inputs.cp_layout.plan,
+            padding_mask_by_layout=aux_inputs.cp_layout.padding_mask_by_layout,
+            input_ids=aux_inputs.input_ids,
         )
-        assert isinstance(output, Tensor), "An MTP depth requires a single hidden state"
+        if isinstance(output, tuple):
+            hidden_states, mhc_multistream = output
+            return hidden_states, LayerAuxOutputs(mhc_multistream=mhc_multistream)
         return output, LayerAuxOutputs()
 
     def forward(
@@ -811,6 +817,13 @@ class HybridStack(MegatronModule):
                     packed_sequence_cp_metadata=aux_inputs.packed_sequence_cp_metadata,
                 )
             else:
+                # A shortcut manages CP and quantization for its two physical layers.
+                shortcut_inputs = replace(
+                    aux_inputs,
+                    cp_layout=replace(aux_inputs.cp_layout, state=cp_layout_state),
+                    recompute=RecomputeInputs(residual_stream_plan=residual_stream_recompute_plan),
+                    quant_context_factory=get_inner_quant_context,
+                )
                 for layer_idx, (physical_layer_idx, layer_config, layer) in enumerate(
                     zip(
                         self._execution_layer_indices,
@@ -819,13 +832,6 @@ class HybridStack(MegatronModule):
                         strict=True,
                     )
                 ):
-                    residual_stream_recompute_context = residual_stream_recompute_plan[
-                        physical_layer_idx
-                    ]
-                    finalize_recompute_context = residual_stream_recompute_context
-                    layer_packed_seq_params = packed_seq_params
-                    layer_padding_mask = padding_mask
-                    layer_inputs = aux_inputs
                     mhc_manager = mhc_layer_managers[layer_idx]
                     if mhc_manager is not None:
                         mhc_manager.is_last_layer_in_recompute_block = mhc_block_ends[layer_idx]
@@ -836,69 +842,65 @@ class HybridStack(MegatronModule):
                             raise RuntimeError(
                                 "A registered ShortcutMoEBlock is missing its MoE physical index."
                             )
-                        finalize_recompute_context = residual_stream_recompute_plan[
-                            layer.moe_local_idx
-                        ]
-                        # Composite layers enter a quantization context for each physical layer.
-                        layer_inputs = replace(
-                            aux_inputs,
-                            cp_layout=replace(aux_inputs.cp_layout, state=cp_layout_state),
-                            quant_context_factory=get_inner_quant_context,
-                        )
+                        last_physical_idx = layer.moe_local_idx
+                        base_inputs = shortcut_inputs
+                        quant_context = nullcontext()
                     else:
-                        if cp_layout_state is not None:
+                        last_physical_idx = physical_layer_idx
+                        base_inputs = aux_inputs
+                        quant_context = get_inner_quant_context(
+                            layer_config, layer.layer_number - 1
+                        )
+
+                    layer_packed_seq_params = base_inputs.packed_seq_params
+                    layer_padding_mask = base_inputs.padding_mask
+                    layer_input_ids = base_inputs.input_ids
+                    if cp_layout_state is not None:
+                        if not is_shortcut:
                             hidden_states, layer_packed_seq_params = cp_layout_state.prepare_layer(
                                 physical_layer_idx, hidden_states
                             )
-                        layer_padding_mask = padding_mask
-                        if cp_layout_state is not None:
                             layer_padding_mask = cp_layout_state.get_layer_padding_mask(
-                                physical_layer_idx, padding_mask, padding_mask_by_layout
+                                physical_layer_idx, layer_padding_mask, padding_mask_by_layout
                             )
-                    layer_cp_metadata = (
-                        packed_sequence_cp_metadata
-                        if type(layer_config) is layer_utils.MambaLayerConfig
-                        and layer_config.linear_cp_mode == "chunkwise"
-                        else None
-                    )
-                    layer_input_ids = aux_inputs.input_ids
-                    if cp_layout_state is not None and layer_utils.get_custom_layer_type(
-                        layer_config
-                    ):
-                        layer_input_ids = cp_layout_state.get_layer_input_ids(
-                            physical_layer_idx, layer_input_ids
-                        )
+                        if layer_utils.get_custom_layer_type(layer_config):
+                            layer_input_ids = cp_layout_state.get_layer_input_ids(
+                                physical_layer_idx, layer_input_ids
+                            )
+
                     layer_inputs = replace(
-                        layer_inputs,
+                        base_inputs,
                         input_ids=layer_input_ids,
                         packed_seq_params=layer_packed_seq_params,
                         padding_mask=layer_padding_mask,
-                        packed_sequence_cp_metadata=layer_cp_metadata,
-                        recompute=RecomputeInputs(
-                            residual_stream_context=residual_stream_recompute_context,
+                        packed_sequence_cp_metadata=(
+                            packed_sequence_cp_metadata
+                            if type(layer_config) is layer_utils.MambaLayerConfig
+                            and layer_config.linear_cp_mode == "chunkwise"
+                            else None
+                        ),
+                        recompute=replace(
+                            base_inputs.recompute,
+                            residual_stream_context=residual_stream_recompute_plan[
+                                physical_layer_idx
+                            ],
                             mhc_manager=mhc_manager,
-                            residual_stream_plan=(
-                                residual_stream_recompute_plan if is_shortcut else ()
-                            ),
                         ),
                     )
-                    if is_shortcut:
-                        hidden_states = layer(hidden_states, aux_inputs=layer_inputs)
-                    else:
-                        residual_accumulator = hidden_states
-                        with get_inner_quant_context(layer_config, layer.layer_number - 1):
-                            hidden_states, aux_outputs = layer_utils.call_hybrid_layer(
-                                layer, hidden_states, layer_inputs
-                            )
-                            assert (
-                                aux_outputs.bias is None
-                            ), "HybridStack requires complete residual layers"
-                        observe_layer_residuals(layer, residual_accumulator, hidden_states)
-                        if cp_layout_state is not None:
-                            hidden_states = cp_layout_state.finalize_layer(
-                                physical_layer_idx, hidden_states
-                            )
+                    with quant_context:
+                        layer_output = layer_utils.call_hybrid_layer(
+                            layer, hidden_states, layer_inputs
+                        )
 
+                    if not is_shortcut:
+                        observe_layer_residuals(layer, hidden_states, layer_output)
+                        if cp_layout_state is not None:
+                            layer_output = cp_layout_state.finalize_layer(
+                                physical_layer_idx, layer_output
+                            )
+                    hidden_states = layer_output
+
+                    finalize_recompute_context = residual_stream_recompute_plan[last_physical_idx]
                     if (
                         finalize_recompute_context is not None
                         and self.config.residual_stream_recompute_num_layers != 1

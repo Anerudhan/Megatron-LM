@@ -325,7 +325,7 @@ def test_shortcut_owns_cp_layout_transitions(monkeypatch, residual_replay):
     cp_metadata = object()
     hidden_states = torch.zeros(2, 1, config.hidden_size)
     attention_mask = torch.zeros(2, 2)
-    output = block(
+    output, _ = block(
         hidden_states,
         AuxInputs(
             attention_mask=attention_mask,
@@ -413,7 +413,7 @@ def test_inference_runs_paired_layer_atomically(monkeypatch):
     bias = torch.ones(2, 2)
     InferenceMode.set_active()
     try:
-        output = block(
+        output, _ = block(
             hidden_states=hidden_states,
             aux_inputs=AuxInputs(
                 attention_bias=bias,
@@ -643,7 +643,7 @@ def test_eager_overlap_matches_serial_output_and_gradients(monkeypatch):
             monkeypatch.setattr(block, "_wait_combine", lambda combined_output: combined_output)
 
         hidden_states = torch.arange(1.0, 5.0, requires_grad=True)
-        output = block(
+        output, _ = block(
             hidden_states=hidden_states,
             aux_inputs=AuxInputs(quant_context_factory=quant_context_factory),
         )
@@ -749,7 +749,7 @@ def test_shortcut_norm_recompute_and_offload(monkeypatch):
     def quant_context_factory(*_args):
         yield
 
-    output = block(
+    output, _ = block(
         hidden_states=hidden_states,
         aux_inputs=AuxInputs(quant_context_factory=quant_context_factory),
     )

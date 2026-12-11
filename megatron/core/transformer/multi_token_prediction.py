@@ -6,7 +6,7 @@ import warnings
 from contextlib import AbstractContextManager, nullcontext
 from copy import copy, deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, TypedDict, Union
 
 import torch
 import torch.nn as nn
@@ -47,7 +47,14 @@ from megatron.core.tensor_parallel.inference_layers import (
 )
 from megatron.core.transformer.enums import AttnMaskType, LayerType
 from megatron.core.transformer.hyper_connection import learned_output_contract
-from megatron.core.transformer.layer_interface import AuxInputs, RotaryInputs, pack_layer_kwargs
+from megatron.core.transformer.layer_interface import (
+    AuxInputs,
+    LayerAuxOutputs,
+    LayerOutput,
+    MTPConditioning,
+    RotaryInputs,
+    pack_layer_kwargs,
+)
 from megatron.core.transformer.module import MegatronModule, estimate_layer_flops, mark_keep_in_fp32
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_block import TransformerBlockSubmodules
@@ -1146,9 +1153,19 @@ def _roll_mtp_teacher(tensor, cp_group, packed_seq_params, cp_layout):
     return shifted.movedim(-1, 0).contiguous()
 
 
+class MTPLossInputs(TypedDict):
+    """Batch inputs for the MTP loss in the prediction layers' CP layout."""
+
+    labels: Tensor | None
+    loss_mask: Tensor | None
+    input_ids: Tensor | None
+    mtp_input_mask: Tensor | None
+    packed_seq_params: PackedSeqParams | None
+
+
 def process_mtp_loss(
     hidden_states: Tensor,
-    labels: Tensor,
+    labels: Optional[Tensor],
     loss_mask: Optional[Tensor],
     output_layer: Callable,
     output_weight: Optional[Tensor],
@@ -1171,7 +1188,7 @@ def process_mtp_loss(
 
     Args:
         hidden_states (Tensor): Hidden states tensor (concatenated with MTP outputs).
-        labels (Tensor): Ground truth labels.
+        labels (Optional[Tensor]): Ground truth labels, when provided.
         loss_mask (Optional[Tensor]): Mask for loss computation. If None, uses all ones.
         output_layer (Callable): Output layer method to compute logits.
         output_weight (Optional[Tensor]): Optional output weight for shared embeddings.
@@ -2090,6 +2107,9 @@ class MultiTokenPredictionLayer(MegatronModule):
                     hidden_states, aux_inputs
                 )
                 assert aux_outputs.bias is None, "MTP requires complete residual layers"
+                assert (
+                    aux_outputs.mhc_multistream is None
+                ), "An MTP depth requires a single hidden state"
 
         if not self.mhc_enabled:
             hidden_states = self._postprocess(hidden_states)
@@ -2275,22 +2295,6 @@ class MultiTokenPredictionBlockSubmodules:
     """
 
     layer_specs: Optional[List[ModuleSpec]] = None
-
-
-@dataclass(eq=False)
-class MultiTokenPredictionInputs:
-    """Inputs prepared in the CP layout consumed by an MTP block."""
-
-    input_ids: Optional[Tensor]
-    position_ids: Optional[Tensor]
-    hidden_states: Tensor
-    decoder_input: Optional[Tensor]
-    mhc_multistream: Optional[Tensor]
-    labels: Optional[Tensor]
-    loss_mask: Optional[Tensor]
-    mtp_input_mask: Optional[Tensor]
-    packed_seq_params: Optional[PackedSeqParams]
-    padding_mask: Optional[Tensor] = None
 
 
 def _get_mtp_block_submodules(
@@ -2482,21 +2486,23 @@ class MultiTokenPredictionBlock(MegatronModule):
             for depth in range(self.config.mtp_num_layers)
         )
 
-    def prepare_cp_layout(
+    def prepare_inputs(
         self,
-        input_ids: Tensor,
-        position_ids: Tensor,
+        input_ids: Optional[Tensor],
+        position_ids: Optional[Tensor],
         hidden_states: Tensor,
         decoder_input: Optional[Tensor],
         mhc_multistream: Optional[Tensor],
         labels: Optional[Tensor],
         loss_mask: Optional[Tensor],
         mtp_input_mask: Optional[Tensor],
-        packed_seq_params: Optional[PackedSeqParams],
+        aux_inputs: AuxInputs,
         cp_batch: Optional[ContextParallelBatch],
-        padding_mask: Optional[Tensor] = None,
-    ) -> MultiTokenPredictionInputs:
-        """Prepare MTP inputs, including the batch-major, optionally SP-sharded padding mask."""
+        embedding: Optional[Callable] = None,
+    ) -> tuple[Tensor, AuxInputs, MTPLossInputs]:
+        """Prepare the MTP hidden states, layer inputs and loss inputs in the target CP layout."""
+        packed_seq_params = aux_inputs.packed_seq_params
+        padding_mask = aux_inputs.padding_mask
         source_layout = (
             cp_batch.boundary_layout if cp_batch is not None else self.config.linear_cp_layout
         )
@@ -2572,18 +2578,30 @@ class MultiTokenPredictionBlock(MegatronModule):
             if mtp_input_mask is not None:
                 mtp_input_mask = layout_batch["mtp_input_mask"]
 
-        return MultiTokenPredictionInputs(
-            input_ids=input_ids,
-            position_ids=position_ids,
-            hidden_states=hidden_states,
-            decoder_input=decoder_input,
-            mhc_multistream=mhc_multistream,
-            labels=labels,
-            loss_mask=loss_mask,
-            mtp_input_mask=mtp_input_mask,
+        mtp_aux_inputs = replace(
+            aux_inputs,
+            input_ids=None,
             packed_seq_params=packed_seq_params,
             padding_mask=padding_mask,
+            # Each MTP depth shifts its padding mask with the conditioning tokens.
+            cp_layout=replace(aux_inputs.cp_layout, padding_mask_by_layout=None),
+            mtp=MTPConditioning(
+                input_ids=input_ids,
+                position_ids=position_ids,
+                decoder_input=decoder_input,
+                mhc_multistream=mhc_multistream,
+                mtp_input_mask=mtp_input_mask,
+                embedding=embedding,
+            ),
         )
+        loss_inputs = MTPLossInputs(
+            labels=labels,
+            loss_mask=loss_mask,
+            input_ids=input_ids,
+            mtp_input_mask=mtp_input_mask,
+            packed_seq_params=packed_seq_params,
+        )
+        return hidden_states, mtp_aux_inputs, loss_inputs
 
     def _build_layers(self, pg_collection):
         # Determine number of depths to build
@@ -2678,6 +2696,23 @@ class MultiTokenPredictionBlock(MegatronModule):
                 ]
             )
 
+    def layer_interface(self, hidden_states: Tensor, aux_inputs: AuxInputs) -> LayerOutput:
+        """Consume the model's conditioning inputs and pass shared inputs to the MTP depths."""
+        mtp = aux_inputs.mtp
+        if mtp is None:
+            raise ValueError("The MTP block requires MTP conditioning inputs.")
+        output = self(
+            hidden_states=hidden_states,
+            input_ids=mtp.input_ids,
+            position_ids=mtp.position_ids,
+            decoder_input=mtp.decoder_input,
+            embedding=mtp.embedding,
+            mtp_input_mask=mtp.mtp_input_mask,
+            mhc_multistream=mtp.mhc_multistream,
+            aux_inputs=replace(aux_inputs, mtp=None),
+        )
+        return output, LayerAuxOutputs()
+
     def forward(
         self,
         hidden_states: Tensor,
@@ -2763,7 +2798,10 @@ class MultiTokenPredictionBlock(MegatronModule):
 
             layer = self.layers[layer_idx]
             if decoder_input is None:
-                assert input_ids is not None and position_ids is not None
+                assert input_ids is not None and position_ids is not None, (
+                    "MTP requires both input_ids and position_ids when precomputed "
+                    "decoder_input embeddings are not provided."
+                )
                 (
                     input_ids,
                     position_ids,
