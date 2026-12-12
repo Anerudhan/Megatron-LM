@@ -221,11 +221,10 @@ def _locate_in_containing_parameter_group(
 ) -> tuple[FsdpParameterGroup, int]:
     """Return the parameter group that owns sharded ``parameter`` and its index there."""
     parameter_group = get_containing_parameter_group(parameter)
-    if parameter_group is not None:
-        for index, fsdp_parameter in enumerate(parameter_group.fsdp_parameters):
-            if fsdp_parameter.sharded is parameter:
-                return parameter_group, index
-    raise TypeError("[Megatron-FSDP] Expected a sharded parameter owned by Megatron-FSDP.")
+    index = None if parameter_group is None else parameter_group.get_index(parameter)
+    if parameter_group is None or index is None:
+        raise TypeError("[Megatron-FSDP] Expected a sharded parameter owned by Megatron-FSDP.")
+    return parameter_group, index
 
 
 def _gather(buffer: DBuffer, index: int) -> torch.Tensor:
