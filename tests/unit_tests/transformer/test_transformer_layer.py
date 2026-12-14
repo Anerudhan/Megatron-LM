@@ -17,6 +17,7 @@ from megatron.core.models.gpt.gpt_layer_specs import (
     get_gpt_layer_with_transformer_engine_submodules,
 )
 from megatron.core.models.gpt.moe_module_specs import get_moe_module_spec
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs
 from megatron.core.ssm.gated_delta_net import GatedDeltaNet
 from megatron.core.tensor_parallel.random import (
     HAVE_TE,
@@ -36,7 +37,6 @@ from megatron.core.transformer.hyper_connection_transformer_layer import (
     HyperConnectionTransformerLayer,
 )
 from megatron.core.transformer.identity_op import IdentityFuncOp, IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.residual_recompute import (
     ResidualStreamRecomputeContext,

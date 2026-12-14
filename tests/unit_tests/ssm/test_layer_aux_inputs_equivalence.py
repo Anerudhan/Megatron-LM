@@ -10,13 +10,13 @@ import torch
 from megatron.core.models.hybrid.hybrid_block import HybridStack
 from megatron.core.models.hybrid.hybrid_layer_allocation import validate_segment_layers
 from megatron.core.models.hybrid.hybrid_layer_specs import hybrid_stack_spec
+from megatron.core.models.hybrid.layer_interface import AuxInputs, RotaryInputs
 from megatron.core.process_groups_config import ProcessGroupCollection
 from megatron.core.ssm.gated_delta_net import GatedDeltaNet, GatedDeltaNet2
 from megatron.core.ssm.gated_delta_product import GatedDeltaProductMixer
 from megatron.core.ssm.mamba_mixer import MambaMixer
 from megatron.core.tensor_parallel.random import model_parallel_cuda_manual_seed
 from megatron.core.transformer.attention import CrossAttention, SelfAttention
-from megatron.core.transformer.layer_interface import AuxInputs, RotaryInputs
 from megatron.core.transformer.transformer_config import TransformerConfig
 from tests.unit_tests.determinism.utils import (
     assert_bit_exact,

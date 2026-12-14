@@ -27,6 +27,16 @@ from megatron.core.fp4_utils import get_fp4_context
 from megatron.core.fp8_utils import get_fp8_context
 from megatron.core.inference.utils import InferenceMode
 from megatron.core.models.backends import BackendSpecProvider, get_backend
+from megatron.core.models.hybrid.layer_interface import (
+    AuxInputs,
+    CPLayoutInputs,
+    LayerAuxOutputs,
+    LayerInterface,
+    LayerOutput,
+    MTPConditioning,
+    RotaryInputs,
+    pack_layer_kwargs,
+)
 from megatron.core.ops.mtp_kl_loss import vocab_parallel_kl_div, vocab_parallel_log_normalizer
 from megatron.core.ops.norm.torch_norm import LayerNormBuilder
 from megatron.core.packed_seq_params import PackedSeqParams, resolve_cp_group, resolve_tp_cp_group
@@ -47,14 +57,6 @@ from megatron.core.tensor_parallel.inference_layers import (
 )
 from megatron.core.transformer.enums import AttnMaskType, LayerType
 from megatron.core.transformer.hyper_connection import learned_output_contract
-from megatron.core.transformer.layer_interface import (
-    AuxInputs,
-    LayerAuxOutputs,
-    LayerOutput,
-    MTPConditioning,
-    RotaryInputs,
-    pack_layer_kwargs,
-)
 from megatron.core.transformer.module import MegatronModule, estimate_layer_flops, mark_keep_in_fp32
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_block import TransformerBlockSubmodules
@@ -71,7 +73,7 @@ from megatron.core.utils import (
 )
 
 if TYPE_CHECKING:
-    from megatron.core.context_parallel import CPLayout
+    from megatron.core.context_parallel import CPLayout, THDCPLayoutPlan
     from megatron.core.inference.contexts import BaseInferenceContext
     from megatron.core.models.hybrid.hybrid_block import HybridStackSubmodules
 
@@ -2325,7 +2327,7 @@ def _get_mtp_block_submodules(
         raise Exception(f"specialize for {type(spec).__name__}.")
 
 
-class MultiTokenPredictionBlock(MegatronModule):
+class MultiTokenPredictionBlock(MegatronModule, LayerInterface):
     """The implementation for Multi-Token Prediction (MTP) which extends
     the prediction scope to multiple future tokens at each position.
 
@@ -2705,6 +2707,7 @@ class MultiTokenPredictionBlock(MegatronModule):
             hidden_states=hidden_states,
             input_ids=mtp.input_ids,
             position_ids=mtp.position_ids,
+            attention_mask=aux_inputs.attention_mask,
             decoder_input=mtp.decoder_input,
             embedding=mtp.embedding,
             mtp_input_mask=mtp.mtp_input_mask,
@@ -2715,20 +2718,29 @@ class MultiTokenPredictionBlock(MegatronModule):
 
     def forward(
         self,
+        input_ids: Optional[Tensor],
+        position_ids: Optional[Tensor],
         hidden_states: Tensor,
-        input_ids: Optional[Tensor] = None,
-        position_ids: Optional[Tensor] = None,
-        decoder_input: Optional[Tensor] = None,
-        embedding: Optional[Callable] = None,
+        attention_mask: Optional[Tensor],
         padding_mask: Optional[Tensor] = None,
-        mtp_input_mask: Optional[Tensor] = None,
-        packed_seq_params: Optional[PackedSeqParams] = None,
         context: Optional[Tensor] = None,
-        extra_block_kwargs: Optional[dict] = None,
-        mhc_multistream: Optional[Tensor] = None,
-        inference_context: Optional[BaseInferenceContext] = None,
-        *,
+        context_mask: Optional[Tensor] = None,
+        rotary_pos_emb: Optional[Tensor] = None,
+        rotary_pos_cos: Optional[Tensor] = None,
+        rotary_pos_sin: Optional[Tensor] = None,
+        attention_bias: Optional[Tensor] = None,
         inference_params: Optional[BaseInferenceContext] = None,
+        packed_seq_params: Optional[PackedSeqParams] = None,
+        sequence_len_offset: Optional[Tensor] = None,
+        extra_block_kwargs: Optional[dict] = None,
+        embedding: Optional[Callable] = None,
+        decoder_input: Optional[Tensor] = None,
+        mtp_input_mask: Optional[Tensor] = None,
+        mhc_multistream: Optional[Tensor] = None,
+        packed_seq_params_by_layout: Optional[dict[CPLayout, PackedSeqParams | None]] = None,
+        cp_layout_plan: Optional[THDCPLayoutPlan] = None,
+        *,
+        inference_context: Optional[BaseInferenceContext] = None,
         aux_inputs: AuxInputs | None = None,
         **model_inputs: Any,
     ) -> Tensor:
@@ -2739,12 +2751,21 @@ class MultiTokenPredictionBlock(MegatronModule):
         inference_context = deprecate_inference_params(inference_context, inference_params)
         if aux_inputs is None:
             aux_inputs = AuxInputs(
+                attention_mask=attention_mask,
                 context=context,
+                context_mask=context_mask,
+                attention_bias=attention_bias,
+                rotary=RotaryInputs(pos_emb=rotary_pos_emb, cos=rotary_pos_cos, sin=rotary_pos_sin),
                 padding_mask=padding_mask,
                 inference_context=inference_context,
                 packed_seq_params=packed_seq_params,
-                **pack_layer_kwargs(model_inputs),
+                sequence_len_offset=sequence_len_offset,
+                cp_layout=CPLayoutInputs(
+                    packed_seq_params_by_layout=packed_seq_params_by_layout, plan=cp_layout_plan
+                ),
             )
+            if model_inputs:
+                aux_inputs = replace(aux_inputs, **pack_layer_kwargs(model_inputs, aux_inputs))
         extra_block_kwargs = pack_layer_kwargs(extra_block_kwargs or {}, aux_inputs)
         packed_seq_params = aux_inputs.packed_seq_params
         padding_mask = aux_inputs.padding_mask

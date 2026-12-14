@@ -9,8 +9,8 @@ import torch
 
 from megatron.core.inference.utils import InferenceMode
 from megatron.core.models.hybrid import shortcut_block as shortcut_module
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs
 from megatron.core.models.hybrid.shortcut_block import ShortcutMoEBlock
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs
 from tests.unit_tests.models.test_shortcut_block import (
     _FakeCompute,
     _FakeMoE,

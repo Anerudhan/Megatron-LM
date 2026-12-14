@@ -41,7 +41,8 @@ Success: HybridModel ran forward/backward and updated the custom layer.
    the last dimension and ignores the optional inputs. Token IDs can be `None`,
    including on downstream pipeline stages and in MTP stacks.
 
-   To give `forward` a narrower signature, define
+   Import `AuxInputs` and `LayerAuxOutputs` from
+   `megatron.core.models.hybrid.layer_interface`. To give `forward` a narrower signature, define
    `layer_interface(self, hidden_states, aux_inputs)` directly on the class
    referenced by `layer_type`. Both eager execution and full recomputation
    supply the same five optional inputs through `AuxInputs`, with the rotary

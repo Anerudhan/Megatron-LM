@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 
 from torch import Tensor
 
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs, RotaryInputs
 from megatron.core.packed_seq_params import PackedSeqParams
 from megatron.core.ssm.gdn_layer_config import GDNLayerConfig
 from megatron.core.ssm.kda_layer_config import KDALayerConfig
@@ -14,7 +15,6 @@ from megatron.core.transformer.experimental_attention_variant.dsa_layer_config i
 from megatron.core.transformer.experimental_attention_variant.dsv4_layer_config import (
     CSALayerConfig,
 )
-from megatron.core.transformer.layer_interface import AuxInputs, RotaryInputs
 from megatron.core.transformer.mla_layer_config import MLALayerConfig
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe.moe_layer_config import MoELayerConfig
@@ -192,7 +192,16 @@ def _call_custom_layer(
 ) -> Tensor:
     # A custom subclass may inherit a built-in adapter but override only forward.
     if "layer_interface" in vars(type(layer)):
-        output, aux_outputs = layer.layer_interface(hidden_states, aux_inputs)
+        result = layer.layer_interface(hidden_states, aux_inputs)
+        if not (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and isinstance(result[1], LayerAuxOutputs)
+        ):
+            raise TypeError(
+                f"{type(layer).__name__}.layer_interface must return (Tensor, LayerAuxOutputs)"
+            )
+        output, aux_outputs = result
         if aux_outputs.bias is not None:
             raise ValueError("A custom hybrid layer must apply its bias before returning.")
     else:

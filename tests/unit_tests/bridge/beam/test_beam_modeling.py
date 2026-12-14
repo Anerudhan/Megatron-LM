@@ -45,8 +45,8 @@ from megatron.bridge.models.beam.modeling.model import (
     ssmax_absolute_positions,
     ssmax_packed_positions,
 )
+from megatron.core.models.hybrid.layer_interface import LayerAuxOutputs
 from megatron.core.process_groups_config import ProcessGroupCollection
-from megatron.core.transformer.layer_interface import LayerAuxOutputs
 from megatron.core.transformer.module import Float16Module
 
 

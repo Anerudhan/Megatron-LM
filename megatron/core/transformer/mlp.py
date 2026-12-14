@@ -25,13 +25,13 @@ from megatron.core.fusions.fused_bias_geglu import (
 from megatron.core.fusions.fused_bias_gelu import bias_gelu_impl
 from megatron.core.fusions.fused_bias_swiglu import bias_swiglu_impl, weighted_bias_swiglu_impl
 from megatron.core.fusions.fused_weighted_squared_relu import weighted_squared_relu_impl
-from megatron.core.process_groups_config import ProcessGroupCollection
-from megatron.core.transformer.layer_interface import (
+from megatron.core.models.hybrid.layer_interface import (
     AuxInputs,
     LayerAuxOutputs,
     LayerInterface,
     LayerOutput,
 )
+from megatron.core.process_groups_config import ProcessGroupCollection
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.transformer.utils import (

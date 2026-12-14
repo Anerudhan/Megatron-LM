@@ -17,14 +17,14 @@ from megatron.core.inference.moe.flashinfer_mxfp8 import (
 )
 from megatron.core.inference.moe.flashinfer_nvfp4 import require_flashinfer_routed_nvfp4
 from megatron.core.inference.utils import InferenceMode
-from megatron.core.packed_seq_params import PackedSeqParams
-from megatron.core.process_groups_config import ProcessGroupCollection, resolve_gtp_remat_group
-from megatron.core.transformer.layer_interface import (
+from megatron.core.models.hybrid.layer_interface import (
     AuxInputs,
     LayerAuxOutputs,
     LayerInterface,
     LayerOutput,
 )
+from megatron.core.packed_seq_params import PackedSeqParams
+from megatron.core.process_groups_config import ProcessGroupCollection, resolve_gtp_remat_group
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe.megakernel import (
     build_megakernel_backend,

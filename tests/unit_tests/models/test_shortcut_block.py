@@ -9,15 +9,15 @@ import transformer_engine as te
 
 from megatron.core.inference.utils import InferenceMode
 from megatron.core.models.hybrid.hybrid_layer_allocation import Symbols as LayerSymbols
-from megatron.core.models.hybrid.shortcut_block import (
-    ShortcutMoEBlock,
-    group_layers_into_shortcut_blocks,
-)
-from megatron.core.transformer.layer_interface import (
+from megatron.core.models.hybrid.layer_interface import (
     AuxInputs,
     CPLayoutInputs,
     LayerAuxOutputs,
     RecomputeInputs,
+)
+from megatron.core.models.hybrid.shortcut_block import (
+    ShortcutMoEBlock,
+    group_layers_into_shortcut_blocks,
 )
 from megatron.core.transformer.module import TwoStageAttentionLayer
 from megatron.core.transformer.residual_recompute import build_residual_stream_recompute_plan

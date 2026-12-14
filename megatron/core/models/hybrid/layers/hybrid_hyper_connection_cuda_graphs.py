@@ -7,10 +7,10 @@ import torch
 from torch import Tensor
 
 from megatron.core.extensions.te_cuda_graphs import TECudaGraphMixin
+from megatron.core.models.hybrid.layer_interface import AuxInputs, pack_layer_kwargs
 from megatron.core.models.hybrid.layers import utils as layer_utils
 from megatron.core.transformer.enums import CudaGraphModule
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, pack_layer_kwargs
 from megatron.core.transformer.transformer_layer import TransformerLayer
 from megatron.core.transformer.transformer_layer_mixins import (
     _uses_mhc_attention_cuda_graph_split,

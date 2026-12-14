@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from megatron.core.models.hybrid.layer_interface import AuxInputs, CPLayoutInputs
 from megatron.core.models.hybrid.shortcut_block import ShortcutMoEBlock
 from megatron.core.packed_seq_params import PackedSeqParams
-from megatron.core.transformer.layer_interface import AuxInputs, CPLayoutInputs
 
 pytestmark = pytest.mark.launch_on_gb200
 

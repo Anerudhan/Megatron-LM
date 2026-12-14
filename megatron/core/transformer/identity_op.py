@@ -3,12 +3,17 @@ from typing import TypeVar
 
 import torch
 
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs, LayerOutput
+from megatron.core.models.hybrid.layer_interface import (
+    AuxInputs,
+    LayerAuxOutputs,
+    LayerInterface,
+    LayerOutput,
+)
 
 T = TypeVar('T')
 
 
-class IdentityOp(torch.nn.Module):
+class IdentityOp(torch.nn.Module, LayerInterface):
     """
     This is a placeholder for IdentityOp(x) -> x
     """

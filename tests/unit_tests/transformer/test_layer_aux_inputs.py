@@ -2,24 +2,71 @@
 """Shared inputs and module call boundaries."""
 
 from dataclasses import FrozenInstanceError, replace
+from inspect import Parameter, signature
 from types import SimpleNamespace
+from typing import get_args, get_type_hints
 
 import pytest
 import torch
 from torch import nn
 from torch.utils._pytree import tree_flatten, tree_unflatten
 
-from megatron.core.recompute import checkpointed_forward
-from megatron.core.transformer.attention import SelfAttention
-from megatron.core.transformer.layer_interface import (
+from megatron.core.models.hybrid.hybrid_block import HybridStack
+from megatron.core.models.hybrid.layer_interface import (
     AuxInputs,
     CPLayoutInputs,
     LayerInterface,
+    LayerOutput,
     RecomputeInputs,
     RotaryInputs,
     pack_layer_kwargs,
 )
+from megatron.core.models.hybrid.layers.hybrid_hyper_connection import HyperConnectionHybridLayer
+from megatron.core.models.hybrid.shortcut_block import ShortcutMoEBlock
+from megatron.core.recompute import checkpointed_forward
+from megatron.core.ssm.gated_delta_net.common import _GDNBase
+from megatron.core.ssm.gated_delta_product import GatedDeltaProductMixer
+from megatron.core.ssm.mamba_layer import MambaLayer
+from megatron.core.ssm.mamba_mixer import MambaMixer
+from megatron.core.transformer.attention import SelfAttention
+from megatron.core.transformer.identity_op import IdentityOp
+from megatron.core.transformer.mlp import MLP
+from megatron.core.transformer.moe.moe_layer import MoELayer
+from megatron.core.transformer.moe.shared_experts import SharedExpertMLP
+from megatron.core.transformer.multi_token_prediction import MultiTokenPredictionBlock
 from megatron.core.transformer.transformer_layer import TransformerLayer
+
+
+@pytest.mark.parametrize(
+    "layer_type",
+    [
+        SelfAttention,
+        IdentityOp,
+        MLP,
+        MoELayer,
+        SharedExpertMLP,
+        TransformerLayer,
+        MambaLayer,
+        MambaMixer,
+        _GDNBase,
+        GatedDeltaProductMixer,
+        HybridStack,
+        HyperConnectionHybridLayer,
+        ShortcutMoEBlock,
+        MultiTokenPredictionBlock,
+    ],
+)
+def test_builtin_layer_interface_contract(layer_type):
+    assert LayerInterface in layer_type.__mro__
+    method = layer_type.layer_interface
+    params = signature(method).parameters
+    assert tuple(params) == ("self", "hidden_states", "aux_inputs")
+    assert all(param.kind == Parameter.POSITIONAL_OR_KEYWORD for param in params.values())
+    hints = get_type_hints(method)
+    hidden_type = hints["hidden_states"]
+    assert hidden_type is torch.Tensor or torch.Tensor in get_args(hidden_type)
+    assert hints["aux_inputs"] is AuxInputs
+    assert hints["return"] == LayerOutput
 
 
 def test_aux_inputs_schema_and_replay():

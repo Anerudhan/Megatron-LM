@@ -18,6 +18,7 @@ from megatron.core.models.hybrid.hybrid_layer_allocation import (
     parse_hybrid_layer_config_list,
 )
 from megatron.core.models.hybrid.hybrid_model import HybridModel
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs
 from megatron.core.models.hybrid.layers import utils as layer_utils
 from megatron.core.models.hybrid.layers.hybrid_hyper_connection import HyperConnectionHybridLayer
 from megatron.core.packed_seq_params import PackedSeqParams
@@ -26,7 +27,6 @@ from megatron.core.tensor_parallel.random import model_parallel_cuda_manual_seed
 from megatron.core.transformer.attention_layer_config import AttentionLayerConfig
 from megatron.core.transformer.enums import AttnBackend
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs
 from megatron.core.transformer.mlp import MLP
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.transformer_config import TransformerConfig
@@ -197,6 +197,16 @@ def test_external_forward_receives_packing():
     packed = PackedSeqParams(qkv_format="thd")
     layer_utils.invoke_custom_layer(layer, hidden, packed_seq_params=packed)
     assert layer.last_forward_inputs[2] is packed
+
+
+@pytest.mark.parametrize("result", [torch.ones(2), (torch.ones(2),), (torch.ones(2), None)])
+def test_custom_layer_interface_rejects_invalid_output(result):
+    class CustomLayer(torch.nn.Module):
+        def layer_interface(self, hidden_states, aux_inputs):
+            return result
+
+    with pytest.raises(TypeError, match=r"CustomLayer.layer_interface must return"):
+        layer_utils.invoke_custom_layer(CustomLayer(), torch.ones(2))
 
 
 @pytest.mark.parametrize("full_recompute", [False, True])

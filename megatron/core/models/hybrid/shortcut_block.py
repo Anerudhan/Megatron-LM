@@ -25,13 +25,18 @@ import torch
 from megatron.core.extensions.transformer_engine import TENorm
 from megatron.core.inference.utils import InferenceMode
 from megatron.core.models.hybrid.hybrid_layer_allocation import Symbols as LayerSymbols
+from megatron.core.models.hybrid.layer_interface import (
+    AuxInputs,
+    LayerAuxOutputs,
+    LayerInterface,
+    LayerOutput,
+)
 from megatron.core.models.hybrid.layers.utils import call_hybrid_layer
 from megatron.core.ssm.gdn_layer_config import GDNLayerConfig
 from megatron.core.ssm.mamba_layer import MambaLayer
 from megatron.core.ssm.mamba_layer_config import MambaLayerConfig
 from megatron.core.tensor_parallel.random import CheckpointWithoutOutput
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs, LayerOutput
 from megatron.core.transformer.module import MegatronModule, TwoStageAttentionLayer
 from megatron.core.transformer.moe.experts import InferenceGroupedMLP
 from megatron.core.transformer.moe.moe_layer_config import MoELayerConfig
@@ -134,7 +139,7 @@ def group_layers_into_shortcut_blocks(
     return grouped_layers
 
 
-class ShortcutMoEBlock(MegatronModule):
+class ShortcutMoEBlock(MegatronModule, LayerInterface):
     """Own and execute one attention-layer/shortcut-MoE pair."""
 
     _parallel_stream: torch.cuda.Stream | None = None
@@ -523,8 +528,9 @@ class ShortcutMoEBlock(MegatronModule):
                 recompute_context=None,
             )
 
-    # forward implements the layer interface. Use the module call to preserve forward hooks.
-    layer_interface = MegatronModule.__call__
+    def layer_interface(self, hidden_states: torch.Tensor, aux_inputs: AuxInputs) -> LayerOutput:
+        """Run the paired layers through the normal module call."""
+        return self(hidden_states, aux_inputs)
 
     def forward(self, hidden_states: torch.Tensor, aux_inputs: AuxInputs) -> LayerOutput:
         """Run the paired layers with the execution context supplied by HybridStack."""

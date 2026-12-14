@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
@@ -155,6 +156,7 @@ LayerOutput = tuple[Tensor, LayerAuxOutputs]
 class LayerInterface(Protocol):
     """Common entry point for both compute cores and complete residual layers."""
 
+    @abstractmethod
     def layer_interface(self, hidden_states: Tensor, aux_inputs: AuxInputs) -> LayerOutput:
-        """Run the layer and return its output and any deferred bias."""
+        """Run the layer and return its output tensor and auxiliary outputs."""
         ...

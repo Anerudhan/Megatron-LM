@@ -17,11 +17,11 @@ from megatron.core.models.hybrid.hybrid_model import (
     _get_hash_moe_layer_threshold,
     _validate_hash_moe_pipeline_placement,
 )
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs, RecomputeInputs
 from megatron.core.models.hybrid.layers.hybrid_hyper_connection import HyperConnectionHybridLayer
 from megatron.core.packed_seq_params import PackedSeqParams
 from megatron.core.ssm.mlp_layer_config import MLPLayerConfig
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs, RecomputeInputs
 from megatron.core.transformer.moe import router as router_module
 from megatron.core.transformer.moe.moe_layer_config import MoELayerConfig
 from megatron.core.transformer.moe.router import TopKRouter

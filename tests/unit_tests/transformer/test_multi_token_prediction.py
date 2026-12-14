@@ -23,6 +23,7 @@ from megatron.core.models.hybrid.hybrid_layer_specs import (
     wide_residual_hybrid_stack_spec,
 )
 from megatron.core.models.hybrid.hybrid_model import HybridModel
+from megatron.core.models.hybrid.layer_interface import AuxInputs, LayerAuxOutputs, RotaryInputs
 from megatron.core.models.hybrid.shortcut_block import ShortcutMoEBlock
 from megatron.core.num_microbatches_calculator import destroy_num_microbatches_calculator
 from megatron.core.ops.loss.cross_entropy import vocab_parallel_cross_entropy
@@ -40,7 +41,6 @@ from megatron.core.tensor_parallel.random import checkpoint as tensor_parallel_c
 from megatron.core.tensor_parallel.random import model_parallel_cuda_manual_seed
 from megatron.core.transformer import multi_token_prediction as mtp_module
 from megatron.core.transformer.hyper_connection import learned_output_contract
-from megatron.core.transformer.layer_interface import AuxInputs, LayerAuxOutputs, RotaryInputs
 from megatron.core.transformer.moe.router import TopKRouter
 from megatron.core.transformer.multi_token_prediction import (
     MTPLossAutoScaler,
@@ -647,14 +647,10 @@ class TestMultiTokenPredictionLayer:
             layers=[layer, layer],
         )
         decoder_input = torch.arange(4, dtype=torch.float32).view(4, 1, 1)
+        hidden_states = torch.ones_like(decoder_input)
 
-        MultiTokenPredictionBlock.forward(
-            block,
-            hidden_states=torch.ones_like(decoder_input),
-            input_ids=None,
-            position_ids=None,
-            decoder_input=decoder_input,
-            attention_mask=None,
+        positional_output = MultiTokenPredictionBlock.forward(
+            block, None, None, hidden_states, None, decoder_input=decoder_input
         )
 
         torch.testing.assert_close(
@@ -663,6 +659,15 @@ class TestMultiTokenPredictionLayer:
         torch.testing.assert_close(
             seen_embeddings[1], torch.tensor([2.0, 3.0, 0.0, 0.0]).view(4, 1, 1)
         )
+        keyword_output = MultiTokenPredictionBlock.forward(
+            block,
+            input_ids=None,
+            position_ids=None,
+            hidden_states=hidden_states,
+            attention_mask=None,
+            decoder_input=decoder_input,
+        )
+        torch.testing.assert_close(positional_output, keyword_output)
 
     @pytest.mark.parametrize("packed", [False, True])
     def test_hsm_aligns_history_with_target_tokens(self, monkeypatch, packed):
@@ -1101,9 +1106,10 @@ class TestMultiTokenPredictionLayer:
 
         inputs = AuxInputs(attention_mask=attention_mask, padding_mask=padding_mask)
         mtp(
-            hidden_states,
             input_ids=input_ids,
             position_ids=position_ids,
+            hidden_states=hidden_states,
+            attention_mask=attention_mask,
             embedding=fake_embedding,
             aux_inputs=inputs,
         )

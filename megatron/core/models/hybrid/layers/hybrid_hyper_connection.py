@@ -6,6 +6,13 @@ from typing import Optional, Tuple
 from torch import Tensor
 
 from megatron.core.inference.utils import InferenceMode
+from megatron.core.models.hybrid.layer_interface import (
+    AuxInputs,
+    LayerAuxOutputs,
+    LayerInterface,
+    LayerOutput,
+    pack_layer_kwargs,
+)
 from megatron.core.models.hybrid.layers import utils as layer_utils
 from megatron.core.models.hybrid.layers.hybrid_hyper_connection_cuda_graphs import (
     TECudaGraphHyperConnectionHybridLayerMixin,
@@ -13,13 +20,6 @@ from megatron.core.models.hybrid.layers.hybrid_hyper_connection_cuda_graphs impo
 from megatron.core.transformer import TransformerConfig
 from megatron.core.transformer.hyper_connection import HyperConnectionModule
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import (
-    AuxInputs,
-    LayerAuxOutputs,
-    LayerInterface,
-    LayerOutput,
-    pack_layer_kwargs,
-)
 from megatron.core.transformer.module import (
     GraphableMegatronModule,
     MegatronModule,

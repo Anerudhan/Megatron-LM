@@ -26,6 +26,15 @@ from megatron.core.models.hybrid.hybrid_layer_allocation import (
     get_layer_type_list_from_layer_config_list,
     validate_segment_layers,
 )
+from megatron.core.models.hybrid.layer_interface import (
+    AuxInputs,
+    CPLayoutInputs,
+    LayerAuxOutputs,
+    LayerInterface,
+    LayerOutput,
+    RecomputeInputs,
+    RotaryInputs,
+)
 from megatron.core.models.hybrid.layers import utils as layer_utils
 from megatron.core.models.hybrid.layers.hybrid_hyper_connection import HyperConnectionHybridLayer
 from megatron.core.models.hybrid.shortcut_block import (
@@ -43,14 +52,6 @@ from megatron.core.transformer.cuda_graphs import annotate_first_last_layer
 from megatron.core.transformer.hyper_connection import (
     HyperConnectionModule,
     learned_output_contract,
-)
-from megatron.core.transformer.layer_interface import (
-    AuxInputs,
-    CPLayoutInputs,
-    LayerAuxOutputs,
-    LayerOutput,
-    RecomputeInputs,
-    RotaryInputs,
 )
 from megatron.core.transformer.module import MegatronModule, estimate_layer_flops, mark_keep_in_fp32
 from megatron.core.transformer.residual_recompute import (
@@ -97,7 +98,7 @@ class HybridStackSubmodules:
     final_norm: ModuleSpec | type = TENorm
 
 
-class HybridStack(MegatronModule):
+class HybridStack(MegatronModule, LayerInterface):
     """
     Constructor for the HybridStack class.
 

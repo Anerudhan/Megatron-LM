@@ -12,10 +12,10 @@ import torch
 from torch import Tensor
 
 from megatron.core.extensions.te_cuda_graphs import TECudaGraphMixin
+from megatron.core.models.hybrid.layer_interface import AuxInputs, RotaryInputs
 from megatron.core.packed_seq_params import PackedSeqParams
 from megatron.core.transformer.enums import CudaGraphModule
 from megatron.core.transformer.identity_op import IdentityOp
-from megatron.core.transformer.layer_interface import AuxInputs, RotaryInputs
 from megatron.core.transformer.mlp import MLP
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.typed_torch import apply_module
